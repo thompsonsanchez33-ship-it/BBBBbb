@@ -1,0 +1,25 @@
+services:
+  - type: web
+    name: isbank-global
+    runtime: node
+    plan: starter
+    buildCommand: npm install && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATA_DIR
+        value: /var/data
+      - key: RESEND_API_KEY
+        sync: false
+      - key: RESEND_FROM
+        value: "Isbank Global <support@isbglobal.online>"
+      - key: ADMIN_USERNAME
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
+    disk:
+      name: isbank-sqlite-data
+      mountPath: /var/data
+      sizeGB: 1

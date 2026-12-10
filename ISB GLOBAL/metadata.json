@@ -1,0 +1,6 @@
+{
+  "name": "Isbank Global",
+  "description": "Private 3D international banking, multi-currency accounts, crypto wealth exchange, savings vaults, and instant global transfers across Warsaw, Frankfurt, and New Orleans.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
