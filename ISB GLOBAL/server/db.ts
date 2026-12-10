@@ -2,13 +2,27 @@ import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { fileURLToPath } from 'node:url';
 
-const dataDir = process.env.DATA_DIR?.trim()
+const currentDir = import.meta.dirname ?? path.dirname(fileURLToPath(import.meta.url));
+const projectRoot = path.resolve(currentDir, '..');
+
+const fallbackDataDir = path.resolve(projectRoot, 'data');
+let dataDir = process.env.DATA_DIR?.trim()
   ? path.resolve(process.env.DATA_DIR.trim())
-  : path.resolve(process.cwd(), 'data');
+  : fallbackDataDir;
 
-if (!fs.existsSync(dataDir)) {
-  fs.mkdirSync(dataDir, { recursive: true });
+try {
+  if (!fs.existsSync(dataDir)) {
+    fs.mkdirSync(dataDir, { recursive: true });
+  }
+  fs.accessSync(dataDir, fs.constants.W_OK);
+} catch (err) {
+  console.warn(`DATA_DIR "${dataDir}" is not writable (${err instanceof Error ? err.message : 'permission error'}). Falling back to "${fallbackDataDir}".`);
+  dataDir = fallbackDataDir;
+  if (!fs.existsSync(dataDir)) {
+    fs.mkdirSync(dataDir, { recursive: true });
+  }
 }
 
 const dbPath = path.join(dataDir, 'isbank.db');
@@ -23,6 +37,7 @@ export const DEFAULT_CLEARANCE_CODES = [
 
 db.exec(`
   PRAGMA journal_mode = WAL;
+  PRAGMA busy_timeout = 5000;
   PRAGMA foreign_keys = ON;
 
   CREATE TABLE IF NOT EXISTS system_config (

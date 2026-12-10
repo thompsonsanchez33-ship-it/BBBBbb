@@ -3,9 +3,9 @@
 ## 1. Quick Deploy on Render
 1. Download the full source code `.zip` directly from `/admin/` (**Export Render Source (.zip)**) or push this repository to GitHub/GitLab.
 2. On [Render Dashboard](https://dashboard.render.com), choose **New + -> Blueprint** (auto-reads `render.yaml`) or **New + -> Web Service**:
-   - **Root Directory**: Leave blank if `package.json` is at the top level of your GitHub repository. If your files are inside a subfolder (such as `ISB GLOBAL`), set **Root Directory** to `ISB GLOBAL`.
-   - **Runtime**: Node (22.x)
-   - **Build Command**: `npm install && npm run build`
+   - **Root Directory**: Leave blank when pushing the contents of the downloaded `.zip` directly to the top level of your GitHub repository (where `package.json` sits at root). If your GitHub repo puts the files inside a subfolder (such as `ISB GLOBAL`), set **Root Directory** to `ISB GLOBAL` (otherwise Render fails with `ENOENT: open '/opt/render/project/src/package.json'`).
+   - **Runtime**: Node (22.x / 24.x)
+   - **Build Command**: `npm install --include=dev && npm run build`
    - **Start Command**: `npm start`
    - **Health Check Path**: `/api/health`
 3. Attach a **Persistent Disk** mounted at `/var/data` and set `DATA_DIR=/var/data` so your SQLite banking database (`isbank.db`) persists across deploys and restarts.

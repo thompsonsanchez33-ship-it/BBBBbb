@@ -3,6 +3,7 @@ import express, { Request, Response, NextFunction } from 'express';
 import path from 'node:path';
 import fs from 'node:fs';
 import crypto from 'node:crypto';
+import { fileURLToPath } from 'node:url';
 import JSZip from 'jszip';
 import { createServer as createViteServer } from 'vite';
 import {
@@ -22,6 +23,7 @@ import {
 } from './server/email.ts';
 
 const PORT = Number(process.env.PORT || 3000);
+const APP_ROOT = import.meta.dirname ?? path.dirname(fileURLToPath(import.meta.url));
 
 interface ClearanceSection {
   label: string;
@@ -147,10 +149,12 @@ async function getCryptoRates(): Promise<CryptoAssetRate[]> {
 function validateImageDataUrl(dataUrl: unknown): string | null {
   if (typeof dataUrl !== 'string' || !dataUrl.trim()) return null;
   const trimmed = dataUrl.trim();
-  const match = /^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/.test(trimmed);
+  const match = /^data:image\/(png|jpeg|jpg|webp)(?:;[^;,]+)*;base64,([A-Za-z0-9+/=\s]+)$/i.exec(trimmed);
   if (!match) return null;
-  if (trimmed.length > 3_500_000) return null;
-  return trimmed;
+  const mime = match[1].toLowerCase();
+  const base64Body = match[2].replace(/\s+/g, '');
+  if (!base64Body || base64Body.length > 12_000_000) return null;
+  return `data:image/${mime};base64,${base64Body}`;
 }
 
 function parseClearanceCodes(jsonStr: string | null | undefined): ClearanceSection[] {
@@ -403,10 +407,24 @@ function executeTransferAtomic(params: {
 
 async function addDirectoryToZip(zip: JSZip, dirPath: string, zipFolderPath: string) {
   const entries = fs.readdirSync(dirPath, { withFileTypes: true });
-  const excluded = new Set(['node_modules', 'dist', 'data', '.git', '.env', 'server.js']);
+  const customDataFolder = process.env.DATA_DIR?.trim() ? path.basename(path.resolve(process.env.DATA_DIR.trim())) : '';
+  const excluded = new Set([
+    'node_modules',
+    'dist',
+    'data',
+    '.git',
+    '.env',
+    'server.js',
+    'bun.lock',
+    'bun.lockb',
+    '.DS_Store',
+    'ISBANK GLOBAL',
+    ...(customDataFolder ? [customDataFolder] : []),
+  ]);
 
   for (const entry of entries) {
     if (excluded.has(entry.name)) continue;
+    if (/\.(db|db-wal|db-shm)$/i.test(entry.name)) continue;
     const fullPath = path.join(dirPath, entry.name);
     const relPath = zipFolderPath ? `${zipFolderPath}/${entry.name}` : entry.name;
 
@@ -422,7 +440,8 @@ async function addDirectoryToZip(zip: JSZip, dirPath: string, zipFolderPath: str
 async function startServer() {
   const app = express();
   app.set('trust proxy', 1);
-  app.use(express.json({ limit: '5mb' }));
+  app.use(express.json({ limit: '15mb' }));
+  app.use(express.urlencoded({ extended: true, limit: '15mb' }));
 
   // Render Health Check
   app.get('/api/health', (_req, res) => {
@@ -438,21 +457,20 @@ async function startServer() {
   // --- Public Registration & Authentication ---
   app.post('/api/auth/register', async (req, res) => {
     try {
-      const {
-        fullName,
-        nationality,
-        country,
-        state,
-        city,
-        houseAddress,
-        cellNum,
-        age,
-        occupation,
-        email,
-        password,
-        accountType,
-        idDocumentData,
-      } = req.body || {};
+      const body = req.body && typeof req.body === 'object' ? req.body : {};
+      const fullName = String(body.fullName || '').trim();
+      const nationality = String(body.nationality || '').trim();
+      const country = String(body.country || '').trim();
+      const state = String(body.state || '').trim();
+      const city = String(body.city || '').trim();
+      const houseAddress = String(body.houseAddress || '').trim();
+      const cellNum = String(body.cellNum || '').trim();
+      const occupation = String(body.occupation || '').trim();
+      const normalizedEmail = String(body.email || '').trim().toLowerCase();
+      const password = String(body.password || '');
+      const accountType = String(body.accountType || '').trim();
+      const parsedAge = Number(body.age);
+      const rawIdDocument = body.idDocumentData ?? body.id_document_data;
 
       if (
         !fullName ||
@@ -462,9 +480,8 @@ async function startServer() {
         !city ||
         !houseAddress ||
         !cellNum ||
-        !age ||
         !occupation ||
-        !email ||
+        !normalizedEmail ||
         !password ||
         !accountType
       ) {
@@ -472,26 +489,24 @@ async function startServer() {
         return;
       }
 
-      const normalizedEmail = String(email).trim().toLowerCase();
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
         res.status(400).json({ error: 'Please provide a valid email address.' });
         return;
       }
 
-      if (String(password).length < 6) {
+      if (password.length < 6) {
         res.status(400).json({ error: 'Password must be at least 6 characters.' });
         return;
       }
 
-      const parsedAge = Number(age);
       if (!Number.isFinite(parsedAge) || parsedAge < 18 || parsedAge > 120) {
         res.status(400).json({ error: 'Applicant must be at least 18 years old.' });
         return;
       }
 
-      const validIdImage = validateImageDataUrl(idDocumentData);
+      const validIdImage = validateImageDataUrl(rawIdDocument);
       if (!validIdImage) {
-        res.status(400).json({ error: 'Please upload a valid photo or ID image (PNG, JPEG, or WebP under 2.5MB).' });
+        res.status(400).json({ error: 'Please upload a valid photo or ID image (PNG, JPEG, or WebP).' });
         return;
       }
 
@@ -501,7 +516,7 @@ async function startServer() {
         return;
       }
 
-      const passwordHash = hashPassword(String(password));
+      const passwordHash = hashPassword(password);
       const now = new Date().toISOString();
       const initialCrypto = JSON.stringify({ BTC: 0, ETH: 0, SOL: 0, USDT: 0, BNB: 0 });
 
@@ -513,36 +528,40 @@ async function startServer() {
           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?)`
         )
         .run(
-          String(fullName).trim(),
-          String(nationality).trim(),
-          String(country).trim(),
-          String(state).trim(),
-          String(city).trim(),
-          String(houseAddress).trim(),
-          String(cellNum).trim(),
+          fullName,
+          nationality,
+          country,
+          state,
+          city,
+          houseAddress,
+          cellNum,
           parsedAge,
-          String(occupation).trim(),
+          occupation,
           normalizedEmail,
           passwordHash,
-          String(accountType).trim(),
+          accountType,
           validIdImage,
           initialCrypto,
           now
         );
 
       const statusMail = buildAccountStatusEmail({
-        fullName: String(fullName).trim(),
+        fullName,
         statusTitle: 'Application Received (Pending Review)',
-        summary: `We have received your ${String(accountType).trim()} application. Our compliance team is reviewing your submitted identity document. Once approved, your 12-digit account number and activation confirmation will be sent directly to your email.`,
+        summary: `We have received your ${accountType} application. Our compliance team is reviewing your submitted identity document. Once approved, your 12-digit account number and activation confirmation will be sent directly to your email.`,
       });
 
-      await dispatchEmail({
-        to: normalizedEmail,
-        subject: statusMail.subject,
-        text: statusMail.text,
-        html: statusMail.html,
-        category: 'notification',
-      });
+      try {
+        await dispatchEmail({
+          to: normalizedEmail,
+          subject: statusMail.subject,
+          text: statusMail.text,
+          html: statusMail.html,
+          category: 'notification',
+        });
+      } catch (emailErr) {
+        console.error('Non-fatal registration email dispatch warning:', emailErr);
+      }
 
       res.status(201).json({
         applicationId: Number(result.lastInsertRowid),
@@ -552,7 +571,7 @@ async function startServer() {
       });
     } catch (err) {
       console.error('Register error:', err);
-      res.status(500).json({ error: 'Failed to submit application.' });
+      res.status(500).json({ error: 'Failed to submit application. Please retry.' });
     }
   });
 
@@ -2574,7 +2593,7 @@ async function startServer() {
   app.get('/api/admin/export-source-zip', requireAdminAuth, async (_req, res) => {
     try {
       const zip = new JSZip();
-      await addDirectoryToZip(zip, process.cwd(), '');
+      await addDirectoryToZip(zip, APP_ROOT, '');
       const buffer = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
       res.setHeader('Content-Type', 'application/zip');
       res.setHeader('Content-Disposition', 'attachment; filename="isbank-global-render-source.zip"');
@@ -2585,16 +2604,22 @@ async function startServer() {
     }
   });
 
+  // Catch unknown API routes as JSON instead of returning index.html
+  app.use('/api/*', (_req, res) => {
+    res.status(404).json({ error: 'API endpoint not found.' });
+  });
+
   // --- Vite / Static Frontend Serving (handles /, /admin, /admin/, etc.) ---
-  const isProd = process.env.NODE_ENV === 'production';
+  const isProd = process.env.NODE_ENV === 'production' || process.argv.includes('--prod');
   if (!isProd) {
     const vite = await createViteServer({
+      root: APP_ROOT,
       server: { middlewareMode: true },
       appType: 'spa',
     });
     app.use(vite.middlewares);
   } else {
-    const distDir = path.resolve(process.cwd(), 'dist');
+    const distDir = path.resolve(APP_ROOT, 'dist');
     app.use(express.static(distDir));
     app.get('*', (_req, res) => {
       const indexFile = path.join(distDir, 'index.html');
@@ -2605,6 +2630,21 @@ async function startServer() {
       }
     });
   }
+
+  // Ensure API errors (such as oversized payloads or malformed JSON) always return JSON
+  app.use((err: Error & { status?: number; type?: string }, _req: Request, res: Response, next: NextFunction) => {
+    if (res.headersSent) {
+      next(err);
+      return;
+    }
+    const status = err.status || (err.type === 'entity.too.large' ? 413 : 500);
+    res.status(status).json({
+      error:
+        status === 413
+          ? 'Uploaded image payload is too large. Please choose a smaller image.'
+          : err.message || 'Internal server error.',
+    });
+  });
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`Isbank Global server listening on http://localhost:${PORT}`);

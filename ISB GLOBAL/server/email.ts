@@ -40,7 +40,17 @@ function getSmtpTransporter() {
     port,
     secure: port === 465,
     auth: { user, pass },
+    connectionTimeout: 5000,
+    greetingTimeout: 5000,
+    socketTimeout: 6000,
   });
+}
+
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  return Promise.race([
+    promise,
+    new Promise<never>((_resolve, reject) => setTimeout(() => reject(new Error('Email provider timeout')), ms)),
+  ]);
 }
 
 export async function dispatchEmail(
@@ -54,13 +64,16 @@ export async function dispatchEmail(
 
   if (resend) {
     try {
-      const result = await resend.emails.send({
-        from: resendFrom,
-        to: [payload.to],
-        subject: payload.subject,
-        html: payload.html,
-        text: payload.text,
-      });
+      const result = await withTimeout(
+        resend.emails.send({
+          from: resendFrom,
+          to: [payload.to],
+          subject: payload.subject,
+          html: payload.html,
+          text: payload.text,
+        }),
+        6000
+      );
       if (!result.error) {
         delivered = true;
         provider = 'resend';
@@ -77,13 +90,16 @@ export async function dispatchEmail(
     const smtpFrom = process.env.SMTP_FROM?.trim() || 'Isbank Global <support@isbglobal.online>';
     if (transporter) {
       try {
-        await transporter.sendMail({
-          from: smtpFrom,
-          to: payload.to,
-          subject: payload.subject,
-          text: payload.text,
-          html: payload.html,
-        });
+        await withTimeout(
+          transporter.sendMail({
+            from: smtpFrom,
+            to: payload.to,
+            subject: payload.subject,
+            text: payload.text,
+            html: payload.html,
+          }),
+          6000
+        );
         delivered = true;
         provider = 'smtp';
       } catch (err) {
@@ -93,17 +109,23 @@ export async function dispatchEmail(
   }
 
   const now = new Date().toISOString();
-  const result = db
-    .prepare(
-      `INSERT INTO emails (recipient_email, subject, body_text, body_html, category, delivered_smtp, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`
-    )
-    .run(payload.to.toLowerCase(), payload.subject, payload.text, payload.html, payload.category, delivered ? 1 : 0, now);
+  let insertedId = 0;
+  try {
+    const result = db
+      .prepare(
+        `INSERT INTO emails (recipient_email, subject, body_text, body_html, category, delivered_smtp, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(payload.to.toLowerCase(), payload.subject, payload.text, payload.html, payload.category, delivered ? 1 : 0, now);
+    insertedId = Number(result.lastInsertRowid);
+  } catch (err) {
+    console.error('Failed to persist email audit record:', err);
+  }
 
   return {
     delivered,
     provider,
-    id: Number(result.lastInsertRowid),
+    id: insertedId,
   };
 }
 

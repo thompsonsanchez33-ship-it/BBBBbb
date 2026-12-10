@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { X, Upload, CheckCircle2, KeyRound, Mail, ArrowLeft } from 'lucide-react';
 import { UserProfile } from '../types';
+import { compressImageToDataUrl } from '../utils/imageCompress';
 
 interface AuthModalsProps {
   mode: 'register' | 'login' | 'forgot' | null;
@@ -32,6 +33,7 @@ export function AuthModals({ mode, onChangeMode, onLoginSuccess }: AuthModalsPro
   const [accountType, setAccountType] = useState(ACCOUNT_TYPES[0]);
   const [idFileName, setIdFileName] = useState('');
   const [idDocumentData, setIdDocumentData] = useState('');
+  const [idProcessing, setIdProcessing] = useState(false);
   const [submittedEmail, setSubmittedEmail] = useState('');
 
   // Login state
@@ -50,24 +52,34 @@ export function AuthModals({ mode, onChangeMode, onLoginSuccess }: AuthModalsPro
 
   if (!mode) return null;
 
-  const handleFileUpload = (file: File | undefined) => {
+  const handleFileUpload = async (file: File | undefined) => {
     if (!file) return;
-    if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) {
-      setError('Upload a PNG, JPEG, or WebP photo/ID image.');
-      return;
-    }
-    if (file.size > 2_500_000) {
-      setError('Image must be smaller than 2.5MB.');
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = () => {
-      setIdDocumentData(String(reader.result || ''));
-      setIdFileName(file.name);
+    setIdProcessing(true);
+    try {
       setError('');
-    };
-    reader.readAsDataURL(file);
+      const compressedDataUrl = await compressImageToDataUrl(file, 1024, 340_000);
+      setIdDocumentData(compressedDataUrl);
+      setIdFileName(file.name);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not process the selected image.');
+    } finally {
+      setIdProcessing(false);
+    }
   };
+
+  async function safeParseJson(res: Response): Promise<Record<string, unknown>> {
+    const text = await res.text();
+    try {
+      return JSON.parse(text) as Record<string, unknown>;
+    } catch {
+      return {
+        error:
+          res.status === 413
+            ? 'Uploaded image is too large for the server. Please select a smaller photo.'
+            : `Server returned status ${res.status}. Please try again.`,
+      };
+    }
+  }
 
   const submitRegistration = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -98,14 +110,18 @@ export function AuthModals({ mode, onChangeMode, onLoginSuccess }: AuthModalsPro
           idDocumentData,
         }),
       });
-      const data = await res.json();
+      const data = await safeParseJson(res);
       if (!res.ok) {
-        setError(data.error || 'Could not submit application.');
+        setError(String(data.error || 'Could not submit application.'));
       } else {
-        setSubmittedEmail(data.email || regEmail);
+        setSubmittedEmail(String(data.email || regEmail));
       }
-    } catch {
-      setError('Network error submitting application.');
+    } catch (err) {
+      setError(
+        err instanceof Error && err.message
+          ? `Connection error: ${err.message}. Please retry.`
+          : 'Connection error submitting application. Please retry.'
+      );
     } finally {
       setBusy(false);
     }
@@ -122,15 +138,15 @@ export function AuthModals({ mode, onChangeMode, onLoginSuccess }: AuthModalsPro
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: loginEmail, password: loginPassword }),
       });
-      const data = await res.json();
+      const data = await safeParseJson(res);
       if (!res.ok) {
-        setError(data.error || 'Login failed.');
+        setError(String(data.error || 'Login failed.'));
       } else {
-        onLoginSuccess(data.token, data.user);
+        onLoginSuccess(String(data.token), data.user as UserProfile);
         onChangeMode(null);
       }
     } catch {
-      setError('Network error during sign in.');
+      setError('Connection error during sign in. Please retry.');
     } finally {
       setBusy(false);
     }
@@ -147,15 +163,15 @@ export function AuthModals({ mode, onChangeMode, onLoginSuccess }: AuthModalsPro
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: resetEmail }),
       });
-      const data = await res.json();
+      const data = await safeParseJson(res);
       if (!res.ok) {
-        setError(data.error || 'Failed to request code.');
+        setError(String(data.error || 'Failed to request code.'));
       } else {
-        setNotice(data.message);
+        setNotice(String(data.message || 'Verification code sent.'));
         setResetStep('confirm');
       }
     } catch {
-      setError('Network error requesting reset code.');
+      setError('Connection error requesting reset code.');
     } finally {
       setBusy(false);
     }
@@ -172,17 +188,17 @@ export function AuthModals({ mode, onChangeMode, onLoginSuccess }: AuthModalsPro
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: resetEmail, code: resetCode, newPassword }),
       });
-      const data = await res.json();
+      const data = await safeParseJson(res);
       if (!res.ok) {
-        setError(data.error || 'Could not reset password.');
+        setError(String(data.error || 'Could not reset password.'));
       } else {
-        setNotice(data.message);
+        setNotice(String(data.message || 'Password activated.'));
         setLoginEmail(resetEmail);
         setResetStep('request');
         setTimeout(() => onChangeMode('login'), 1200);
       }
     } catch {
-      setError('Network error activating new password.');
+      setError('Connection error activating new password.');
     } finally {
       setBusy(false);
     }
@@ -410,7 +426,11 @@ export function AuthModals({ mode, onChangeMode, onLoginSuccess }: AuthModalsPro
                 <label className="flex flex-col items-center justify-center border border-dashed border-slate-700 rounded-lg p-5 bg-slate-900/60 hover:border-amber-500/60 cursor-pointer transition-colors">
                   <Upload className="w-6 h-6 text-amber-400 mb-2" />
                   <span className="text-xs font-medium text-slate-200">
-                    {idFileName ? `Selected: ${idFileName}` : 'Click to upload photo or valid ID (PNG, JPEG, WebP)'}
+                    {idProcessing
+                      ? 'Optimizing ID image for upload...'
+                      : idFileName
+                        ? `Selected: ${idFileName}`
+                        : 'Click to upload photo or valid ID (PNG, JPEG, WebP)'}
                   </span>
                   <input
                     type="file"
@@ -441,10 +461,10 @@ export function AuthModals({ mode, onChangeMode, onLoginSuccess }: AuthModalsPro
                 </button>
                 <button
                   type="submit"
-                  disabled={busy}
+                  disabled={busy || idProcessing}
                   className="px-6 py-2.5 rounded-lg bg-amber-500 text-slate-950 text-sm font-semibold hover:bg-amber-400 transition-colors disabled:opacity-60"
                 >
-                  {busy ? 'Submitting...' : 'Submit Account Application'}
+                  {busy ? 'Submitting...' : idProcessing ? 'Optimizing ID...' : 'Submit Account Application'}
                 </button>
               </div>
             </form>

@@ -133,6 +133,7 @@ export function Homepage({ rates, onOpenAuth }: HomepageProps) {
   const [cardAppAddress, setCardAppAddress] = useState('');
   const [cardAppBusy, setCardAppBusy] = useState(false);
   const [cardAppSuccess, setCardAppSuccess] = useState('');
+  const [cardAppError, setCardAppError] = useState('');
 
   // Loan Calculator & Apply State
   const [selectedLoanId, setSelectedLoanId] = useState(LOAN_OPTIONS[0].id);
@@ -144,6 +145,7 @@ export function Homepage({ rates, onOpenAuth }: HomepageProps) {
   const [loanAppPurpose, setLoanAppPurpose] = useState('');
   const [loanAppBusy, setLoanAppBusy] = useState(false);
   const [loanAppSuccess, setLoanAppSuccess] = useState('');
+  const [loanAppError, setLoanAppError] = useState('');
 
   const priceOf = (sym: string) => {
     if (sym === 'USD') return 1;
@@ -166,6 +168,7 @@ export function Homepage({ rates, onOpenAuth }: HomepageProps) {
     e.preventDefault();
     if (!cardApplyModal) return;
     setCardAppBusy(true);
+    setCardAppError('');
     try {
       const res = await fetch('/api/public/card-apply', {
         method: 'POST',
@@ -177,10 +180,20 @@ export function Homepage({ rates, onOpenAuth }: HomepageProps) {
           deliveryAddress: cardAppAddress,
         }),
       });
-      const data = await res.json();
-      if (res.ok) {
-        setCardAppSuccess(data.message);
+      const text = await res.text();
+      let data: { message?: string; error?: string } = {};
+      try {
+        data = JSON.parse(text);
+      } catch {
+        data = { error: `Server returned status ${res.status}.` };
       }
+      if (res.ok) {
+        setCardAppSuccess(data.message || 'Card application submitted.');
+      } else {
+        setCardAppError(data.error || 'Could not submit card request.');
+      }
+    } catch {
+      setCardAppError('Connection error submitting card request. Please retry.');
     } finally {
       setCardAppBusy(false);
     }
@@ -189,6 +202,7 @@ export function Homepage({ rates, onOpenAuth }: HomepageProps) {
   const handleLoanApplySubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoanAppBusy(true);
+    setLoanAppError('');
     try {
       const res = await fetch('/api/public/loan-apply', {
         method: 'POST',
@@ -203,10 +217,20 @@ export function Homepage({ rates, onOpenAuth }: HomepageProps) {
           purpose: loanAppPurpose,
         }),
       });
-      const data = await res.json();
-      if (res.ok) {
-        setLoanAppSuccess(data.message);
+      const text = await res.text();
+      let data: { message?: string; error?: string } = {};
+      try {
+        data = JSON.parse(text);
+      } catch {
+        data = { error: `Server returned status ${res.status}.` };
       }
+      if (res.ok) {
+        setLoanAppSuccess(data.message || 'Loan application submitted.');
+      } else {
+        setLoanAppError(data.error || 'Could not submit loan application.');
+      }
+    } catch {
+      setLoanAppError('Connection error submitting loan application. Please retry.');
     } finally {
       setLoanAppBusy(false);
     }
@@ -892,6 +916,11 @@ export function Homepage({ rates, onOpenAuth }: HomepageProps) {
               </div>
             ) : (
               <form onSubmit={handleCardApplySubmit} className="space-y-3">
+                {cardAppError && (
+                  <div className="rounded-lg border border-red-900/70 bg-red-950/50 px-3 py-2 text-xs text-red-200">
+                    {cardAppError}
+                  </div>
+                )}
                 <div>
                   <label className="block text-xs text-slate-300 mb-1">Full Name on Card</label>
                   <input
@@ -972,6 +1001,11 @@ export function Homepage({ rates, onOpenAuth }: HomepageProps) {
               </div>
             ) : (
               <form onSubmit={handleLoanApplySubmit} className="space-y-3">
+                {loanAppError && (
+                  <div className="rounded-lg border border-red-900/70 bg-red-950/50 px-3 py-2 text-xs text-red-200">
+                    {loanAppError}
+                  </div>
+                )}
                 <div>
                   <label className="block text-xs text-slate-300 mb-1">Applicant Full Name</label>
                   <input

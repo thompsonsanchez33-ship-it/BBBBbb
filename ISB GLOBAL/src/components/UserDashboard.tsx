@@ -48,6 +48,7 @@ import { BankLogo } from './BankLogo';
 import { ThreeCardPreview } from './ThreeCardPreview';
 import { ReceiptModal } from './ReceiptModal';
 import { downloadAccountStatementPDF } from '../utils/pdfGenerator';
+import { compressImageToDataUrl } from '../utils/imageCompress';
 
 type DashboardTab =
   | 'overview'
@@ -267,6 +268,20 @@ export function UserDashboard({ token, initialUser, rates: initialRates, onSignO
     setFeedback({ type, text });
   };
 
+  const parseJsonSafe = async (res: Response): Promise<Record<string, any>> => {
+    const text = await res.text();
+    try {
+      return JSON.parse(text) as Record<string, any>;
+    } catch {
+      return {
+        error:
+          res.status === 413
+            ? 'Uploaded image is too large for the server. Please select a smaller image.'
+            : `Server returned status ${res.status}. Please retry.`,
+      };
+    }
+  };
+
   const handleCopyAccount = () => {
     if (!user.accountNumber) return;
     navigator.clipboard?.writeText(user.accountNumber);
@@ -295,7 +310,7 @@ export function UserDashboard({ token, initialUser, rates: initialRates, onSignO
           narration: transferNarration,
         }),
       });
-      const data = await res.json();
+      const data = await parseJsonSafe(res);
       if (!res.ok) {
         notify('err', data.error || 'Could not initiate transfer.');
       } else if (data.requiresClearance) {
@@ -325,6 +340,8 @@ export function UserDashboard({ token, initialUser, rates: initialRates, onSignO
           setSelectedReceiptTx(data.transaction);
         }
       }
+    } catch {
+      notify('err', 'Connection error initiating transfer. Please retry.');
     } finally {
       setBusy(false);
     }
@@ -344,7 +361,7 @@ export function UserDashboard({ token, initialUser, rates: initialRates, onSignO
           code: clearanceCodeInput.trim(),
         }),
       });
-      const data = await res.json();
+      const data = await parseJsonSafe(res);
       if (!res.ok) {
         notify('err', data.error || 'Verification code rejected.');
       } else if (!data.completed) {
@@ -380,6 +397,8 @@ export function UserDashboard({ token, initialUser, rates: initialRates, onSignO
           setSelectedReceiptTx(data.transaction);
         }
       }
+    } catch {
+      notify('err', 'Connection error verifying clearance step. Please retry.');
     } finally {
       setBusy(false);
     }
@@ -399,14 +418,16 @@ export function UserDashboard({ token, initialUser, rates: initialRates, onSignO
           narration: addNarration,
         }),
       });
-      const data = await res.json();
-      if (!res.ok) notify('err', data.error);
+      const data = await parseJsonSafe(res);
+      if (!res.ok) notify('err', data.error || 'Deposit failed.');
       else {
         notify('ok', `Funds added successfully (Ref: ${data.refId}).`);
         setAddAmount('');
         setAddNarration('');
         refreshAll();
       }
+    } catch {
+      notify('err', 'Connection error processing deposit. Please retry.');
     } finally {
       setBusy(false);
     }
@@ -429,8 +450,8 @@ export function UserDashboard({ token, initialUser, rates: initialRates, onSignO
           narration: withdrawNarration,
         }),
       });
-      const data = await res.json();
-      if (!res.ok) notify('err', data.error);
+      const data = await parseJsonSafe(res);
+      if (!res.ok) notify('err', data.error || 'Withdrawal failed.');
       else {
         notify('ok', `Withdrawal processed (Ref: ${data.refId}).`);
         setWithdrawAmount('');
@@ -439,6 +460,8 @@ export function UserDashboard({ token, initialUser, rates: initialRates, onSignO
         setWithdrawNarration('');
         refreshAll();
       }
+    } catch {
+      notify('err', 'Connection error processing withdrawal. Please retry.');
     } finally {
       setBusy(false);
     }
@@ -460,8 +483,8 @@ export function UserDashboard({ token, initialUser, rates: initialRates, onSignO
           narration: utilNarration,
         }),
       });
-      const data = await res.json();
-      if (!res.ok) notify('err', data.error);
+      const data = await parseJsonSafe(res);
+      if (!res.ok) notify('err', data.error || 'Utility payment failed.');
       else {
         notify('ok', `Bill payment confirmed (Ref: ${data.refId}).`);
         setUtilSubscriber('');
@@ -469,6 +492,8 @@ export function UserDashboard({ token, initialUser, rates: initialRates, onSignO
         setUtilNarration('');
         refreshAll();
       }
+    } catch {
+      notify('err', 'Connection error paying utility bill. Please retry.');
     } finally {
       setBusy(false);
     }
@@ -489,23 +514,29 @@ export function UserDashboard({ token, initialUser, rates: initialRates, onSignO
           narration: `Card Order: ${orderCardTier}`,
         }),
       });
-      const data = await res.json();
-      if (!res.ok) notify('err', data.error);
+      const data = await parseJsonSafe(res);
+      if (!res.ok) notify('err', data.error || 'Card request failed.');
       else {
         notify('ok', `${orderCardTier} card request submitted for Admin approval & activation!`);
         refreshAll();
       }
+    } catch {
+      notify('err', 'Connection error submitting card request. Please retry.');
     } finally {
       setBusy(false);
     }
   };
 
   const toggleFreezeCard = async (cardId: number) => {
-    const res = await fetch(`/api/cards/${cardId}/toggle-freeze`, {
-      method: 'PATCH',
-      headers: { Authorization: `Bearer ${token}` },
-    });
-    if (res.ok) refreshAll();
+    try {
+      const res = await fetch(`/api/cards/${cardId}/toggle-freeze`, {
+        method: 'PATCH',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (res.ok) refreshAll();
+    } catch {
+      notify('err', 'Connection error updating card status.');
+    }
   };
 
   const submitCryptoSwap = async (e: React.FormEvent) => {
@@ -523,14 +554,16 @@ export function UserDashboard({ token, initialUser, rates: initialRates, onSignO
           narration: swapNarration,
         }),
       });
-      const data = await res.json();
-      if (!res.ok) notify('err', data.error);
+      const data = await parseJsonSafe(res);
+      if (!res.ok) notify('err', data.error || 'Swap failed.');
       else {
         notify('ok', `Swap settled! Received ${data.receivedAmount} ${swapTo} (Ref: ${data.refId}).`);
         setSwapAmount('');
         setSwapNarration('');
         refreshAll();
       }
+    } catch {
+      notify('err', 'Connection error settling crypto swap. Please retry.');
     } finally {
       setBusy(false);
     }
@@ -553,26 +586,32 @@ export function UserDashboard({ token, initialUser, rates: initialRates, onSignO
           narration: `Crypto Yield Stake: ${plan.planName}`,
         }),
       });
-      const data = await res.json();
-      if (!res.ok) notify('err', data.error);
+      const data = await parseJsonSafe(res);
+      if (!res.ok) notify('err', data.error || 'Crypto allocation failed.');
       else {
         notify('ok', `Allocated ${investAmount} ${plan.asset} into ${plan.planName}.`);
         setInvestAmount('');
         refreshAll();
       }
+    } catch {
+      notify('err', 'Connection error creating crypto investment. Please retry.');
     } finally {
       setBusy(false);
     }
   };
 
   const redeemInvestment = async (id: number) => {
-    const res = await fetch(`/api/crypto/invest/${id}/redeem`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${token}` },
-    });
-    if (res.ok) {
-      notify('ok', 'Crypto staking position redeemed with accrued yield.');
-      refreshAll();
+    try {
+      const res = await fetch(`/api/crypto/invest/${id}/redeem`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (res.ok) {
+        notify('ok', 'Crypto staking position redeemed with accrued yield.');
+        refreshAll();
+      }
+    } catch {
+      notify('err', 'Connection error redeeming investment.');
     }
   };
 
@@ -593,28 +632,36 @@ export function UserDashboard({ token, initialUser, rates: initialRates, onSignO
           narration: savingsNarration || `Savings Vault: ${plan.name} (${plan.rate}% APY)`,
         }),
       });
-      const data = await res.json();
-      if (!res.ok) notify('err', data.error);
+      const data = await parseJsonSafe(res);
+      if (!res.ok) notify('err', data.error || 'Savings vault creation failed.');
       else {
         notify('ok', `Opened ${plan.name} vault (Ref: ${data.refId}).`);
         setSavingsAmount('');
         setSavingsNarration('');
         refreshAll();
       }
+    } catch {
+      notify('err', 'Connection error opening savings vault. Please retry.');
     } finally {
       setBusy(false);
     }
   };
 
   const withdrawSavings = async (vaultId: number) => {
-    const res = await fetch(`/api/savings/${vaultId}/withdraw`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${token}` },
-    });
-    const data = await res.json();
-    if (res.ok) {
-      notify('ok', `Withdrew $${data.payout.toLocaleString()} (principal + interest) to main balance.`);
-      refreshAll();
+    try {
+      const res = await fetch(`/api/savings/${vaultId}/withdraw`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const data = await parseJsonSafe(res);
+      if (res.ok) {
+        notify('ok', `Withdrew $${Number(data.payout).toLocaleString()} (principal + interest) to main balance.`);
+        refreshAll();
+      } else {
+        notify('err', data.error || 'Could not withdraw savings vault.');
+      }
+    } catch {
+      notify('err', 'Connection error withdrawing savings vault.');
     }
   };
 
@@ -635,12 +682,15 @@ export function UserDashboard({ token, initialUser, rates: initialRates, onSignO
           purpose: loanPurpose,
         }),
       });
-      if (!res.ok) notify('err', 'Could not submit loan request.');
+      const data = await parseJsonSafe(res);
+      if (!res.ok) notify('err', data.error || 'Could not submit loan request.');
       else {
         notify('ok', `Loan application (${opt.id}) submitted for Admin approval & disbursement.`);
         setLoanPurpose('');
         refreshAll();
       }
+    } catch {
+      notify('err', 'Connection error submitting loan request. Please retry.');
     } finally {
       setBusy(false);
     }
@@ -648,46 +698,49 @@ export function UserDashboard({ token, initialUser, rates: initialRates, onSignO
 
   const deleteSelectedTransactions = async (idsToDelete: number[]) => {
     if (idsToDelete.length === 0) return;
-    const res = await fetch('/api/transactions', {
-      method: 'DELETE',
-      headers: authHeaders,
-      body: JSON.stringify({ ids: idsToDelete }),
-    });
-    if (res.ok) {
-      setSelectedTxIds((prev) => prev.filter((id) => !idsToDelete.includes(id)));
-      setSelectedReceiptTx(null);
-      notify('ok', `Deleted ${idsToDelete.length} transaction record(s).`);
-      refreshAll();
+    try {
+      const res = await fetch('/api/transactions', {
+        method: 'DELETE',
+        headers: authHeaders,
+        body: JSON.stringify({ ids: idsToDelete }),
+      });
+      if (res.ok) {
+        setSelectedTxIds((prev) => prev.filter((id) => !idsToDelete.includes(id)));
+        setSelectedReceiptTx(null);
+        notify('ok', `Deleted ${idsToDelete.length} transaction record(s).`);
+        refreshAll();
+      }
+    } catch {
+      notify('err', 'Connection error deleting transactions.');
     }
   };
 
   const sendChatMessage = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!chatInput.trim()) return;
-    const res = await fetch('/api/chat', {
-      method: 'POST',
-      headers: authHeaders,
-      body: JSON.stringify({ message: chatInput }),
-    });
-    if (res.ok) {
-      setChatInput('');
-      refreshAll();
+    try {
+      const res = await fetch('/api/chat', {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({ message: chatInput }),
+      });
+      if (res.ok) {
+        setChatInput('');
+        refreshAll();
+      }
+    } catch {
+      notify('err', 'Connection error sending message.');
     }
   };
 
-  const handleAvatarUpload = (file: File | undefined) => {
+  const handleAvatarUpload = async (file: File | undefined) => {
     if (!file) return;
-    if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) {
-      notify('err', 'Profile picture must be PNG, JPEG, or WebP.');
-      return;
+    try {
+      const compressed = await compressImageToDataUrl(file, 640, 220_000);
+      setSetAvatarPreview(compressed);
+    } catch (err) {
+      notify('err', err instanceof Error ? err.message : 'Profile picture must be PNG, JPEG, or WebP.');
     }
-    if (file.size > 2_000_000) {
-      notify('err', 'Profile picture must be under 2MB.');
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = () => setSetAvatarPreview(String(reader.result || ''));
-    reader.readAsDataURL(file);
   };
 
   const saveSettings = async (e: React.FormEvent) => {
@@ -709,14 +762,16 @@ export function UserDashboard({ token, initialUser, rates: initialRates, onSignO
           newPassword: newPwd || undefined,
         }),
       });
-      const data = await res.json();
-      if (!res.ok) notify('err', data.error);
+      const data = await parseJsonSafe(res);
+      if (!res.ok) notify('err', data.error || 'Could not update settings.');
       else {
         setUser(data.user);
         setCurrPwd('');
         setNewPwd('');
         notify('ok', 'Account settings & profile picture updated.');
       }
+    } catch {
+      notify('err', 'Connection error saving account settings. Please retry.');
     } finally {
       setBusy(false);
     }
