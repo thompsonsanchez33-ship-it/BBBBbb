@@ -2589,13 +2589,59 @@ async function startServer() {
     });
   });
 
+  // Short-lived download tickets for native browser/iframe ZIP downloads
+  const zipDownloadTickets = new Map<string, number>();
+
+  app.post('/api/admin/export-source-ticket', requireAdminAuth, (_req, res) => {
+    const now = Date.now();
+    for (const [k, exp] of zipDownloadTickets.entries()) {
+      if (exp < now) zipDownloadTickets.delete(k);
+    }
+    const ticket = crypto.randomBytes(24).toString('hex');
+    zipDownloadTickets.set(ticket, now + 120_000);
+    res.json({ ticket });
+  });
+
   // Export Complete Render-Ready Source ZIP
-  app.get('/api/admin/export-source-zip', requireAdminAuth, async (_req, res) => {
+  app.get('/api/admin/export-source-zip', async (req, res) => {
+    const ticket = typeof req.query.ticket === 'string' ? req.query.ticket.trim() : '';
+    let authorized = false;
+
+    if (ticket) {
+      const exp = zipDownloadTickets.get(ticket);
+      if (exp && exp >= Date.now()) {
+        authorized = true;
+      }
+    }
+
+    if (!authorized) {
+      const authHeader = req.headers.authorization || '';
+      const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+      if (token) {
+        const session = db
+          .prepare('SELECT token, role, expires_at FROM sessions WHERE token = ?')
+          .get(token) as { token: string; role: string; expires_at: number } | undefined;
+        if (session && session.expires_at >= Date.now() && session.role === 'admin') {
+          authorized = true;
+        }
+      }
+    }
+
+    if (!authorized) {
+      res.status(401).json({ error: 'Admin authentication required.' });
+      return;
+    }
+
     try {
       const zip = new JSZip();
       await addDirectoryToZip(zip, APP_ROOT, '');
-      const buffer = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
+      const buffer = await zip.generateAsync({
+        type: 'nodebuffer',
+        compression: 'DEFLATE',
+        compressionOptions: { level: 1 },
+      });
       res.setHeader('Content-Type', 'application/zip');
+      res.setHeader('Content-Length', String(buffer.length));
       res.setHeader('Content-Disposition', 'attachment; filename="isbank-global-render-source.zip"');
       res.send(buffer);
     } catch (err) {

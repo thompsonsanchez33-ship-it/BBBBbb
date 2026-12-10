@@ -134,6 +134,7 @@ export function AdminPanel({ onBackHome }: AdminPanelProps) {
   const [chatReply, setChatReply] = useState('');
   const [actionMsg, setActionMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [zipBusy, setZipBusy] = useState(false);
+  const [zipFallbackUrl, setZipFallbackUrl] = useState('');
 
   // Full User Profile Inspector State
   const [inspectedUserId, setInspectedUserId] = useState<number | null>(null);
@@ -458,12 +459,24 @@ export function AdminPanel({ onBackHome }: AdminPanelProps) {
 
   const handleDownloadSourceZip = async () => {
     setZipBusy(true);
+    setZipFallbackUrl('');
     try {
+      const ticketRes = await fetch('/api/admin/export-source-ticket', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${adminToken}` },
+      });
+      if (ticketRes.ok) {
+        const ticketData = await ticketRes.json();
+        if (ticketData.ticket) {
+          setZipFallbackUrl(`/api/admin/export-source-zip?ticket=${encodeURIComponent(ticketData.ticket)}`);
+        }
+      }
+
       const res = await fetch('/api/admin/export-source-zip', {
         headers: { Authorization: `Bearer ${adminToken}` },
       });
       if (!res.ok) {
-        notify('err', 'Failed to export Render source ZIP.');
+        notify('err', 'Failed to export Render source ZIP. Please refresh and sign in again.');
         return;
       }
       const blob = await res.blob();
@@ -474,8 +487,13 @@ export function AdminPanel({ onBackHome }: AdminPanelProps) {
       document.body.appendChild(a);
       a.click();
       a.remove();
-      URL.revokeObjectURL(url);
-      notify('ok', 'Downloaded complete Render-ready frontend & backend source ZIP.');
+      setTimeout(() => URL.revokeObjectURL(url), 15_000);
+      notify(
+        'ok',
+        'Source ZIP packaged (isbank-global-render-source.zip). If your browser did not save it automatically, click Save ZIP File next to this message.'
+      );
+    } catch {
+      notify('err', 'Network error while packaging Render source ZIP. Please retry.');
     } finally {
       setZipBusy(false);
     }
@@ -630,16 +648,36 @@ export function AdminPanel({ onBackHome }: AdminPanelProps) {
       <main className="max-w-7xl mx-auto px-6 py-8 space-y-6">
         {actionMsg && (
           <div
-            className={`px-4 py-3 rounded-lg border text-sm flex items-center justify-between ${
+            className={`px-4 py-3 rounded-lg border text-sm flex flex-wrap items-center justify-between gap-3 ${
               actionMsg.type === 'ok'
                 ? 'border-emerald-900 bg-emerald-950/60 text-emerald-200'
                 : 'border-red-900 bg-red-950/60 text-red-200'
             }`}
           >
             <span>{actionMsg.text}</span>
-            <button type="button" onClick={() => setActionMsg(null)} className="text-xs underline">
-              Dismiss
-            </button>
+            <div className="flex items-center gap-3 shrink-0">
+              {zipFallbackUrl && (
+                <a
+                  href={zipFallbackUrl}
+                  download="isbank-global-render-source.zip"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="px-3 py-1 rounded bg-amber-500 text-slate-950 text-xs font-semibold hover:bg-amber-400"
+                >
+                  Save ZIP File
+                </a>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setActionMsg(null);
+                  setZipFallbackUrl('');
+                }}
+                className="text-xs underline"
+              >
+                Dismiss
+              </button>
+            </div>
           </div>
         )}
 
