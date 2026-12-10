@@ -3,7 +3,8 @@
 ## 1. Quick Deploy on Render
 1. Download the full source code `.zip` directly from `/admin/` (**Export Render Source (.zip)**) or push this repository to GitHub/GitLab.
 2. On [Render Dashboard](https://dashboard.render.com), choose **New + -> Blueprint** (auto-reads `render.yaml`) or **New + -> Web Service**:
-   - **Runtime**: Node (>= 22.0.0)
+   - **Root Directory**: Leave blank if `package.json` is at the top level of your GitHub repository. If your files are inside a subfolder (such as `ISB GLOBAL`), set **Root Directory** to `ISB GLOBAL`.
+   - **Runtime**: Node (22.x)
    - **Build Command**: `npm install && npm run build`
    - **Start Command**: `npm start`
    - **Health Check Path**: `/api/health`

@@ -2574,7 +2574,7 @@ async function startServer() {
   app.get('/api/admin/export-source-zip', requireAdminAuth, async (_req, res) => {
     try {
       const zip = new JSZip();
-      await addDirectoryToZip(zip, process.cwd(), 'isbank-global-render');
+      await addDirectoryToZip(zip, process.cwd(), '');
       const buffer = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
       res.setHeader('Content-Type', 'application/zip');
       res.setHeader('Content-Disposition', 'attachment; filename="isbank-global-render-source.zip"');
